@@ -16,7 +16,7 @@ import {
 } from '@/components/ui/table'
 import type { ReconciliationResult, DiscrepancyItem } from '@/lib/mercado-pago/reconcile'
 
-type Tab = 'div' | 'bridge' | 'agr' | 'canc'
+type Tab = 'div' | 'bridge' | 'agr' | 'canc' | 'texto'
 
 function fmtBRL(v: number) {
   return v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
@@ -45,6 +45,66 @@ function exportDivergenciasCSV(items: DiscrepancyItem[]) {
   a.click()
 }
 
+function buildPlainTextReport(result: ReconciliationResult): string {
+  const { resumo, divergencias, bridge } = result
+  const lines: string[] = [
+    'RELATÓRIO FINAL - CONFERÊNCIA MERCADO PAGO',
+    '',
+    '1. RESUMO GERAL',
+  ]
+
+  if (resumo.saldoInicialTxt !== null) {
+    lines.push(`- Saldo inicial (TXT): ${fmtBRL(resumo.saldoInicialTxt)}`)
+  }
+  if (resumo.saldoFinalTxt !== null) {
+    lines.push(`- Saldo final (TXT): ${fmtBRL(resumo.saldoFinalTxt)}`)
+  }
+  lines.push(
+    `- Linhas analisadas no Mercado Pago (XLSX): ${resumo.xlsxLinhas}`,
+    `- Lançamentos únicos no ERP (TXT): ${resumo.txtLancamentosUnicos}`,
+    `- Movimentação líquida MP (XLSX): ${fmtBRL(resumo.xlsxLiquidoTotal)}`,
+    `- Movimentação líquida ERP (TXT): ${fmtBRL(resumo.txtLiquidoTotal)}`,
+    `- Baixas de duplicatas no TXT: ${fmtBRL(resumo.txtDuplicatas)} (MP recebimentos válidos: ${fmtBRL(resumo.xlsxRecebimentosValidos)})`,
+    `- Diferença real (desconsiderando duplicatas): ${fmtBRL(resumo.diferencaRealSemCancelamentosDia)}`,
+    `- Agrupamentos detectados (2:1 / 3:1): ${resumo.agrupamentosDetectados}`,
+    `- Cancelamentos no mesmo dia: ${resumo.cancelamentosMesmoDiaCount} operações (${fmtBRL(resumo.cancelamentosMesmoDiaValor)})`,
+    '',
+    `2. DIVERGÊNCIAS IDENTIFICADAS (${divergencias.length})`
+  )
+
+  if (divergencias.length === 0) {
+    lines.push('- Nenhuma divergência encontrada! Todos os lançamentos bateram no centavo.')
+  } else {
+    const positivas = divergencias.filter(d => d.diferenca > 0)
+    const negativas = divergencias.filter(d => d.diferenca < 0)
+
+    if (positivas.length > 0) {
+      const subPos = positivas.reduce((acc, d) => acc + d.diferenca, 0)
+      lines.push('', `Saídas ausentes ou lançadas a menor no TXT (+${fmtBRL(subPos)}):`)
+      for (const d of positivas) {
+        const ref = d.lancamentoTxt ? `Lanç. ${d.lancamentoTxt} (Op. ${d.operacaoMp})` : `Op. ${d.operacaoMp}`
+        lines.push(`- ${d.categoria} (${d.tipo}) | ${ref}: ${fmtBRL(d.diferenca)} (MP: ${fmtBRL(d.valorXlsx)} | TXT: ${fmtBRL(d.valorTxt)})`)
+      }
+    }
+
+    if (negativas.length > 0) {
+      const subNeg = negativas.reduce((acc, d) => acc + d.diferenca, 0)
+      lines.push('', `Saídas a maior no TXT / diferenças de centavos (${fmtBRL(subNeg)}):`)
+      for (const d of negativas) {
+        const ref = d.lancamentoTxt ? `Lanç. ${d.lancamentoTxt} (Op. ${d.operacaoMp})` : `Op. ${d.operacaoMp}`
+        lines.push(`- ${d.categoria} (${d.tipo}) | ${ref}: ${fmtBRL(d.diferenca)} (MP: ${fmtBRL(d.valorXlsx)} | TXT: ${fmtBRL(d.valorTxt)})`)
+      }
+    }
+  }
+
+  lines.push('', '3. RESUMO POR CATEGORIA (TXT - XLSX)')
+  for (const row of bridge) {
+    lines.push(`- ${row.categoria}: MP ${fmtBRL(row.xlsx)} | TXT ${fmtBRL(row.txt)} | Dif: ${fmtBRL(row.diferenca)}`)
+  }
+
+  return lines.join('\n')
+}
+
 export default function ConferenciaMercadoPagoPage() {
   const [mpFile, setMpFile] = useState<File | null>(null)
   const [txtFile, setTxtFile] = useState<File | null>(null)
@@ -52,6 +112,7 @@ export default function ConferenciaMercadoPagoPage() {
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<ReconciliationResult | null>(null)
   const [activeTab, setActiveTab] = useState<Tab>('div')
+  const [copied, setCopied] = useState(false)
   const mpInputRef = useRef<HTMLInputElement>(null)
   const txtInputRef = useRef<HTMLInputElement>(null)
 
@@ -96,8 +157,18 @@ export default function ConferenciaMercadoPagoPage() {
         { key: 'bridge', label: 'Resumo por Categoria', count: result.bridge.length, border: 'border-sky-600', text: 'text-sky-600 dark:text-sky-400' },
         { key: 'agr', label: 'Agrupamentos (2:1 / 3:1)', count: result.agrupamentos.length, border: 'border-blue-600', text: 'text-blue-600 dark:text-blue-400' },
         { key: 'canc', label: 'Cancelados no dia', count: result.cancelamentosMesmoDia.length, border: 'border-gray-500', text: 'text-gray-700 dark:text-gray-300' },
+        { key: 'texto', label: 'Relatório (Texto)', border: 'border-emerald-600', text: 'text-emerald-600 dark:text-emerald-400' },
       ]
     : []
+
+  const textReport = result ? buildPlainTextReport(result) : ''
+
+  async function handleCopyReport() {
+    if (!textReport) return
+    await navigator.clipboard.writeText(textReport)
+    setCopied(true)
+    setTimeout(() => setCopied(false), 2000)
+  }
 
   return (
     <div className="min-h-screen">
@@ -361,6 +432,24 @@ export default function ConferenciaMercadoPagoPage() {
                       </table>
                     </div>
                   )}
+                </TabPanel>
+              )}
+
+              {activeTab === 'texto' && (
+                <TabPanel tabKey="texto">
+                  <div className="flex items-center justify-between px-5 py-3 border-b border-gray-100 dark:border-gray-800">
+                    <span className="text-xs font-medium text-gray-500 dark:text-gray-400">
+                      Resumo em texto simples pronto para copiar e enviar por mensagem ou e-mail
+                    </span>
+                    <Button variant="secondary" onClick={handleCopyReport}>
+                      {copied ? 'Copiado!' : 'Copiar Relatório'}
+                    </Button>
+                  </div>
+                  <div className="p-5">
+                    <pre className="whitespace-pre-wrap rounded-lg border border-gray-200 bg-gray-50 p-4 font-mono text-xs leading-relaxed text-gray-800 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-200">
+                      {textReport}
+                    </pre>
+                  </div>
                 </TabPanel>
               )}
             </TableCard>
