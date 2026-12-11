@@ -412,4 +412,8 @@ insert into public.tools (name, slug, description) values
   ('Desconto Motoboys', 'desconto-motoboys', 'Controla descontos a aplicar no pagamento semanal dos motoboys, por loja')
 on conflict (slug) do nothing;
 
+insert into public.tools (name, slug, description) values
+  ('Conferência Mercado Pago', 'conferencia-mercado-pago', 'Cruza extrato Mercado Pago (XLSX/CSV) com relatório ERP (TXT) e aponta divergências')
+on conflict (slug) do nothing;
+
 
