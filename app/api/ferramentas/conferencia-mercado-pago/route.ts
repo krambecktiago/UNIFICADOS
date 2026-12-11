@@ -38,16 +38,8 @@ export async function POST(request: NextRequest) {
 
     const result = reconcileMercadoPago(mpRows, txtContent)
 
-    await logToolUsage('conferencia-mercado-pago', {
-      xlsxLinhas: result.resumo.xlsxLinhas,
-      txtLancamentos: result.resumo.txtLancamentosUnicos,
-      divergencias: result.divergencias.length,
-      diferencaReal: result.resumo.diferencaRealSemCancelamentosDia,
-    })
-    await logActivity('tool_run', 'conferencia-mercado-pago', {
-      divergencias: result.divergencias.length,
-      diferencaReal: result.resumo.diferencaRealSemCancelamentosDia,
-    })
+    await logToolUsage(supabase, user.id, 'conferencia-mercado-pago', 2)
+    await logActivity(user.id, 'tool_run', 'Processou a Conferência Mercado Pago')
 
     return NextResponse.json(result)
   } catch (err) {
