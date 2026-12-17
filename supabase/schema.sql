@@ -416,4 +416,13 @@ insert into public.tools (name, slug, description) values
   ('Conferência Mercado Pago', 'conferencia-mercado-pago', 'Cruza extrato Mercado Pago (XLSX/CSV) com relatório ERP (TXT) e aponta divergências')
 on conflict (slug) do nothing;
 
+insert into public.tools (name, slug, description) values
+  ('Manifesto Pendente', 'manifesto-pendente', 'Consulta notas pendentes via API do robô e envia resumo por loja para o Discord')
+on conflict (slug) do nothing;
+
+insert into public.integrations (slug, name, type, description) values
+  ('manifesto-pendente-api', 'Manifesto Pendente — API do Robô', 'api_key', 'JSON com url, apiKey e headerName (ex: {"url":"https://...","apiKey":"...","headerName":"x-api-key"})'),
+  ('discord-manifesto-pendente', 'Discord — Manifesto Pendente', 'webhook', 'Webhook do canal Discord que recebe o resumo de manifesto pendente por loja')
+on conflict (slug) do nothing;
+
 
