@@ -253,21 +253,22 @@ export function parseErpTxt(txtContent: string): {
     else if (fullHist.includes('Tarifa Gestão e Intermedicação ML PGTO:') || fullHist.includes('Intermedica') && fullHist.includes('PGTO:')) category = 'tarifaVenda'
     else if (fullHist.startsWith('FRETE S/VENDAS')) category = 'freteVenda'
     else if (fullHist.startsWith('RECEBIMENTO DUPLICATA')) category = 'duplicata'
+    else if (/cancelamento custo pela devolu/i.test(fullHist)) category = raw.saida > 0 ? 'pgtoCred' : 'cancCustoDev'
     else if (/custo pela devolu/i.test(fullHist) && raw.saida > 0) category = 'custoDev'
-    else if (/cancelamento custo pela devolu/i.test(fullHist)) category = 'cancCustoDev'
     else if (/entrada dinheiro extra/i.test(fullHist)) category = 'extra'
-    else if (fullHist.includes('Devolução Vendas ML') || fullHist.includes('Vendas ML (cancelamento)')) category = 'devCanc'
+    else if (fullHist.includes('Devolução Vendas ML') || fullHist.includes('Vendas ML (cancelamento)') || /\bcanc\s+(cross|tarifa)\b/i.test(fullHist)) category = 'devCanc'
     else if (fullHist.includes('BAIXA CREDITO FORNECEDOR')) category = 'baixaCredForn'
     else if (fullHist.startsWith('Tarifa Gest')) category = 'tarifaAvulsa'
-    else if (fullHist.includes('PAGAMENTO CREDITO CLIENTE') || fullHist.includes('ADIANTAMENTO FORNECEDOR') || /^\d{6}$/.test(fullHist)) category = 'pgtoCred'
+    else if (fullHist.includes('PAGAMENTO CREDITO CLIENTE') || fullHist.includes('ADIANTAMENTO FORNECEDOR') || /^\d{6,}$/.test(fullHist)) category = 'pgtoCred'
 
     const mpMatch =
       fullHist.match(/Mercado Pago:\s*(\d+)/) ||
       fullHist.match(/devolu.{1,3}o\s+(\d{10,})/i) ||
       fullHist.match(/extra\s+(\d{10,})/i) ||
-      fullHist.match(/Intermedica.{1,3}o ML\s+(\d{10,})/i)
+      fullHist.match(/Intermedica.{1,3}o ML\s+(\d{10,})/i) ||
+      fullHist.match(/^(\d{10,})$/)
 
-    const envMatch = fullHist.match(/ENVIO:\s*(\d+)/)
+    const envMatch = fullHist.match(/ENVIO:\s*(\d+)/) || fullHist.match(/^FRETE S\/VENDAS\s+(\d{10,})/)
     const pgtoMatch = fullHist.match(/PGTO:\s*R\$\s*([\d.,]+)/)
 
     const entry: TxtEntry = {
@@ -285,8 +286,10 @@ export function parseErpTxt(txtContent: string): {
 
     if (category === 'tarifaVenda' && entry.op) {
       lastTarifaOp = entry.op
-    } else if (category === 'freteVenda' && !entry.op && lastTarifaOp) {
+    } else if (category === 'freteVenda' && !entry.op && fullHist.includes('ENVIO:') && lastTarifaOp) {
       entry.op = lastTarifaOp
+    } else if (category !== 'tarifaVenda' && category !== 'freteVenda') {
+      lastTarifaOp = undefined
     }
 
     entries.push(entry)
@@ -336,7 +339,7 @@ export function reconcileMercadoPago(mpRows: MpRow[], txtContent: string): Recon
 
     const hasDev = list.some(x => x.tipo.startsWith('Devolução'))
     const net = r2(list.reduce((a, b) => a + b.valor, 0))
-    const recVal = r2(list.filter(x => x.tipo === 'Recebimento' || x.tipo === 'Recebimento pelo desconto da sua contraparte').reduce((a, b) => a + b.valor, 0))
+    const recVal = r2(list.filter(x => x.tipo === 'Recebimento' || x.tipo === 'Recebimento pelo desconto da sua contraparte' || x.tipo === 'Desconto para a sua contraparte').reduce((a, b) => a + b.valor, 0))
     const feeVal = r2(-list.filter(x => FEE_TYPES.has(x.tipo)).reduce((a, b) => a + b.valor, 0))
     const freteVal = r2(-list.filter(x => x.tipo === 'Reembolso do frete').reduce((a, b) => a + b.valor, 0))
 
@@ -605,7 +608,7 @@ export function reconcileMercadoPago(mpRows: MpRow[], txtContent: string): Recon
   const sumXlsx = (pred: (r: MpRow) => boolean) => r2(validRows.filter(pred).reduce((a, b) => a + b.valor, 0))
   const sumTxt = (pred: (e: TxtEntry) => boolean) => r2(txtEntries.filter(pred).reduce((a, b) => a + b.entrada - b.saida, 0))
 
-  const xlsxRecebimentos = sumXlsx(r => r.tipo === 'Recebimento' || r.tipo === 'Recebimento pelo desconto da sua contraparte')
+  const xlsxRecebimentos = sumXlsx(r => r.tipo === 'Recebimento' || r.tipo === 'Recebimento pelo desconto da sua contraparte' || r.tipo === 'Desconto para a sua contraparte')
   const txtDuplicatas = sumTxt(e => e.category === 'duplicata')
 
   const bridge: CategoryBridgeRow[] = [
