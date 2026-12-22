@@ -9,6 +9,12 @@ import { normText, parseBRL } from '@/lib/utils/br-format'
 import { fetchRedeSales, getRedeEstablishments } from '@/lib/rede/client'
 import { getRedeBrandName } from '@/lib/rede/brands'
 
+function addDaysISO(dateISO: string, days: number): string {
+  const d = new Date(`${dateISO}T00:00:00Z`)
+  d.setUTCDate(d.getUTCDate() + days)
+  return d.toISOString().slice(0, 10)
+}
+
 function formatToBRDate(dateStr?: string): string {
   if (!dateStr) return ''
   const str = String(dateStr).trim()
@@ -417,6 +423,8 @@ export async function POST(request: NextRequest) {
       aprovadasNaoPv: number
       descartadasStatus: number
       descartadasPv: number
+      descartadasForaPeriodo: number
+      apiEndDate: string
       porCaptureType: Record<string, number>
     } | undefined
 
@@ -428,11 +436,19 @@ export async function POST(request: NextRequest) {
       }
       const companyNumbers = formData.getAll('companyNumber').map(String).filter(Boolean)
 
+      // A API /merchant-statement/v1/sales da Rede filtra por movementDate,
+      // então vendas do fim do dia ou parte das vendas de crédito podem cair
+      // com movementDate no dia seguinte. Consultamos até endDate + 2 dias
+      // (limitado a hoje) e depois filtramos pelo saleDate exato do período.
+      const todayBRT = new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 10)
+      const expandedEnd = addDaysISO(endDate, 2)
+      const apiEndDate = expandedEnd > todayBRT ? (todayBRT >= endDate ? todayBRT : endDate) : expandedEnd
+
       let redeTransactions
       try {
         redeTransactions = await fetchRedeSales(
           startDate,
-          endDate,
+          apiEndDate,
           companyNumbers.length > 0 ? companyNumbers : undefined
         )
       } catch (err) {
@@ -444,13 +460,19 @@ export async function POST(request: NextRequest) {
       const estMap = new Map(establishments.map(e => [e.companyNumber, e.name]))
 
       // Alinha com o filtro do arquivo manual: considera todas as vendas
-      // aprovadas cujo código de maquininha não comece com "PV" (inclui
-      // maquininhas POS e links de pagamento como LG..., que também emitem recibo).
+      // aprovadas dentro do período de saleDate cujo código de maquininha
+      // não comece com "PV" (inclui maquininhas POS e links como LG...).
       let descartadasStatus = 0
       let descartadasPv = 0
+      let descartadasForaPeriodo = 0
       const porCaptureType: Record<string, number> = {}
 
       const posTransactions = redeTransactions.filter(t => {
+        const saleDay = String(t.saleDate || t.movementDate || '').trim().slice(0, 10)
+        if (saleDay && (saleDay < startDate || saleDay > endDate)) {
+          descartadasForaPeriodo++
+          return false
+        }
         const isApproved = String(t.status ?? '').trim().toUpperCase() === 'APPROVED'
         if (!isApproved) {
           descartadasStatus++
@@ -471,6 +493,8 @@ export async function POST(request: NextRequest) {
         aprovadasNaoPv: posTransactions.length,
         descartadasStatus,
         descartadasPv,
+        descartadasForaPeriodo,
+        apiEndDate,
         porCaptureType,
       }
 
