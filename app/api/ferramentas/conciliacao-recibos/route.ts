@@ -210,8 +210,10 @@ function parseRecibosXLSX(buffer: Buffer): { validRecibos: Recibo[]; canceledRec
   const idxRecibo = colIndex(headers, ['RECIBO'])
   const idxAutorizacao = colIndex(headers, ['AUTORIZ'])
   const idxNsu = colIndex(headers, ['NSU'])
-  const idxDataMvto = colIndex(headers, ['DATA', 'MVTO'])
-  const idxDataEmissao = colIndex(headers, ['DATA', 'EMISS'])
+  let idxDataMvto = colIndex(headers, ['DATA', 'MVTO'])
+  if (idxDataMvto === -1) idxDataMvto = colIndex(headers, ['DATA', 'ADQUIRENTE'])
+  let idxDataEmissao = colIndex(headers, ['DATA', 'EMISS'])
+  if (idxDataEmissao === -1) idxDataEmissao = colIndex(headers, ['DATA', 'RECIBO'])
   const idxValor = colIndex(headers, ['VALOR', 'PAGO'])
   const idxParcelas = colIndex(headers, ['PARCELA'])
   let idxSituacao = colIndex(headers, ['SITUAC'])
@@ -250,8 +252,8 @@ function parseRecibosXLSX(buffer: Buffer): { validRecibos: Recibo[]; canceledRec
       recibo,
       nsu,
       autorizacao,
-      dataMvto: cellText(row[idxDataMvto]),
-      dataEmissao: cellText(row[idxDataEmissao]),
+      dataMvto: idxDataMvto !== -1 ? cellText(row[idxDataMvto]) : '',
+      dataEmissao: idxDataEmissao !== -1 ? cellText(row[idxDataEmissao]) : '',
       valor,
       loja: LOJA_MAP[prefixo] ?? prefixo ?? '',
       parcelas: parseInt(String(row[idxParcelas] ?? '').replace(/\D/g, ''), 10) || 0,
@@ -410,6 +412,13 @@ export async function POST(request: NextRequest) {
     }
 
     let vendas: Venda[] = []
+    let apiDiagnostics: {
+      totalBruto: number
+      aprovadasNaoPv: number
+      descartadasStatus: number
+      descartadasPv: number
+      porCaptureType: Record<string, number>
+    } | undefined
 
     if (source === 'api') {
       const startDate = formData.get('startDate') as string
@@ -434,14 +443,36 @@ export async function POST(request: NextRequest) {
       const establishments = await getRedeEstablishments().catch(() => [])
       const estMap = new Map(establishments.map(e => [e.companyNumber, e.name]))
 
-      // Filtrar estritamente: apenas vendas de cartão na modalidade POS (maquininhas),
-      // descartando balcão/PDV (código iniciando em PV ou captureType PDV) e link (ECOMMERCE)
+      // Alinha com o filtro do arquivo manual: considera todas as vendas
+      // aprovadas cujo código de maquininha não comece com "PV" (inclui
+      // maquininhas POS e links de pagamento como LG..., que também emitem recibo).
+      let descartadasStatus = 0
+      let descartadasPv = 0
+      const porCaptureType: Record<string, number> = {}
+
       const posTransactions = redeTransactions.filter(t => {
-        const isPos = String(t.captureType ?? '').trim().toUpperCase() === 'POS'
         const isApproved = String(t.status ?? '').trim().toUpperCase() === 'APPROVED'
+        if (!isApproved) {
+          descartadasStatus++
+          return false
+        }
         const isNotPv = !String(t.device ?? '').trim().toUpperCase().startsWith('PV')
-        return isPos && isApproved && isNotPv
+        if (!isNotPv) {
+          descartadasPv++
+          return false
+        }
+        const cap = String(t.captureType ?? 'DESCONHECIDO').trim().toUpperCase() || 'DESCONHECIDO'
+        porCaptureType[cap] = (porCaptureType[cap] || 0) + 1
+        return true
       })
+
+      apiDiagnostics = {
+        totalBruto: redeTransactions.length,
+        aprovadasNaoPv: posTransactions.length,
+        descartadasStatus,
+        descartadasPv,
+        porCaptureType,
+      }
 
       vendas = posTransactions.map(t => {
         const estName = estMap.get(t.merchant?.companyNumber ?? '') || t.merchant?.companyName || t.merchant?.tradeName || ''
@@ -510,6 +541,7 @@ export async function POST(request: NextRequest) {
         canceledCount: canceledRecibos.length,
         canceledValor: s(canceledRecibos.map(r => r.valor)),
       },
+      ...(apiDiagnostics ? { apiDiagnostics } : {}),
     })
   } catch (err) {
     console.error(err)
